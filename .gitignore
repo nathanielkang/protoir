@@ -1,0 +1,24 @@
+﻿# results and artifacts
+results/
+*.log
+*.json
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# secrets
+.env
+.env.*
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# precomputed metrics (do not publish)
+**/metrics/
+**/checkpoints/
