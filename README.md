@@ -34,16 +34,6 @@ python scripts/smoke_from_config.py
 python protoir.py --config configs/default.json
 ```
 
-## Reproducibility / scope
-
-This repository ships the **ProtoIR augmenter** (`ProtoIR` in `protoir.py`) plus a **synthetic smoke demo** (`python protoir.py`). It is intended as a compact reference implementation, not a full experiment harness.
-
-- **Included:** core augmentation logic, Hopkins guardrail, optional UCI-style CSVs under `datasets/` for local exploration.
-- **Not included:** multi-baseline cross-validation pipelines, Table-style result reproduction, or precomputed metrics from the paper.
-- **Excluded dataset:** Boston Housing is intentionally omitted from `datasets/`.
-
-To reproduce paper-scale tables you need your own training/evaluation stack, baselines, splits, and seeds beyond what this repo provides.
-
 ## Defaults (code-aligned)
 
 | Setting | Default | Notes |
@@ -84,10 +74,8 @@ Before applying prototype-based augmentation, the implementation computes the Ho
 - `protoir.py` - main API (`ProtoIR`) and optional `__main__` smoke example
 - `configs/default.json` - default hyperparameters and documented relevance/KDE settings
 - `scripts/smoke_from_config.py` - smoke demo with config logging
-- `datasets/` - optional UCI-style CSVs for local exploration (Boston Housing is excluded)
+- `datasets/` - optional sample CSVs for local exploration
 - `requirements.txt` - core dependencies
-
-No manuscript sources (`.tex`, `.bib`, PDFs), experiment logs, or precomputed result tables are included in this repository.
 
 ## Citation
 
