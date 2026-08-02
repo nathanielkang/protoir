@@ -1,13 +1,16 @@
-﻿# results and artifacts
-results/
-*.log
-*.json
+# Python
 __pycache__/
 *.pyc
 *.pyo
 .pytest_cache/
 .mypy_cache/
 .ipynb_checkpoints/
+
+# results and artifacts
+results/
+*.log
+metrics.json
+run_summary.json
 
 # secrets
 .env
@@ -22,3 +25,10 @@ Thumbs.db
 # precomputed metrics (do not publish)
 **/metrics/
 **/checkpoints/
+
+# manuscripts / submission packs (code-only mirror)
+*.tex
+*.bib
+*.pdf
+1_Manuscript/
+3_Others/

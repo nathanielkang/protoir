@@ -1,7 +1,7 @@
-﻿"""
+"""
 ProtoIR: Prototype-Guided Statistical Learning for Imbalanced Regression
 
-This implementation accompanies the ICML 2026 submission.
+This implementation accompanies the ProtoIR paper (tabular imbalanced regression).
 
 Key Innovation: Uses relevance-weighted clustering to identify prototypes for
 rare target regions, then generates synthetic samples via prototype-guided
@@ -529,49 +529,98 @@ class ProtoIR:
         return self.prototypes_
 
 
+
+# ============================================
+# CONFIG / SMOKE DEMO
+# ============================================
+
+_PROTOIR_INIT_KEYS = (
+    "n_prototypes",
+    "relevance_threshold",
+    "synthetic_per_prototype",
+    "beta",
+    "gamma",
+    "theta",
+    "hopkins_threshold",
+    "random_state",
+)
+
+
+def load_config(config_path=None):
+    """Load JSON hyperparameter config (default: configs/default.json next to this file)."""
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent
+    path = Path(config_path) if config_path else root / "configs" / "default.json"
+    with open(path, encoding="utf-8") as f:
+        return json.load(f), path
+
+
+def log_config(cfg, config_path=None):
+    """Print hyperparameters and random seed to stdout."""
+    print("=== ProtoIR hyperparameters ===")
+    if config_path is not None:
+        print(f"config_path: {config_path}")
+    for key in sorted(cfg.keys()):
+        print(f"  {key}: {cfg[key]}")
+    print(f"random_state (seed): {cfg.get('random_state', 42)}")
+    print("=============================")
+
+
+def protoir_kwargs_from_config(cfg):
+    return {k: cfg[k] for k in _PROTOIR_INIT_KEYS if k in cfg}
+
+
+def run_smoke_demo(config_path=None):
+    """Synthetic smoke demo with optional JSON config and stdout logging."""
+    from sklearn.datasets import make_regression
+    from sklearn.linear_model import Ridge
+    from sklearn.metrics import mean_absolute_error
+
+    cfg, path = load_config(config_path)
+    log_config(cfg, path)
+
+    X, y = make_regression(n_samples=500, n_features=10, noise=10, random_state=42)
+    mask = (y > np.percentile(y, 30)) | (y < np.percentile(y, 10))
+    X_imb, y_imb = X[mask], y[mask]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X_imb, y_imb, test_size=0.3, random_state=42
+    )
+
+    protoir = ProtoIR(**protoir_kwargs_from_config(cfg))
+    X_aug, y_aug = protoir.fit_transform(X_train, y_train)
+
+    print(f"Hopkins statistic: {protoir.hopkins_statistic_:.3f}")
+    print(f"Original training size: {len(y_train)}")
+    print(f"Augmented training size: {len(y_aug)}")
+
+    model = Ridge(alpha=1.0)
+    model.fit(X_train, y_train)
+    mae_vanilla = mean_absolute_error(y_test, model.predict(X_test))
+
+    model.fit(X_aug, y_aug)
+    mae_aug = mean_absolute_error(y_test, model.predict(X_test))
+
+    print(f"\nVanilla MAE: {mae_vanilla:.4f}")
+    print(f"ProtoIR MAE: {mae_aug:.4f}")
+    if mae_vanilla > 0:
+        print(f"Improvement: {(mae_vanilla - mae_aug) / mae_vanilla * 100:.2f}%")
+
+
 # ============================================
 # EXAMPLE USAGE
 # ============================================
 
 if __name__ == '__main__':
-    from sklearn.datasets import make_regression
-    from sklearn.linear_model import Ridge
-    from sklearn.metrics import mean_absolute_error
-    
-    # Generate imbalanced regression data
-    X, y = make_regression(n_samples=500, n_features=10, noise=10, random_state=42)
-    
-    # Create imbalance
-    mask = (y > np.percentile(y, 30)) | (y < np.percentile(y, 10))
-    X_imb = X[mask]
-    y_imb = y[mask]
-    
-    # Split data
-    X_train, X_test, y_train, y_test = train_test_split(
-        X_imb, y_imb, test_size=0.3, random_state=42
+    import argparse
+
+    parser = argparse.ArgumentParser(description='ProtoIR synthetic smoke demo')
+    parser.add_argument(
+        '--config',
+        default=None,
+        help='Path to JSON config (default: configs/default.json when flag omitted uses defaults in demo)',
     )
-    
-    # Apply ProtoIR
-    protoir = ProtoIR(n_prototypes=10, beta=2.0, gamma=1.0, random_state=42)
-    X_aug, y_aug = protoir.fit_transform(X_train, y_train)
-    
-    print(f"Hopkins statistic: {protoir.hopkins_statistic_:.3f}")
-    print(f"Original training size: {len(y_train)}")
-    print(f"Augmented training size: {len(y_aug)}")
-    
-    # Train and evaluate
-    model = Ridge(alpha=1.0)
-    
-    # Vanilla
-    model.fit(X_train, y_train)
-    y_pred_vanilla = model.predict(X_test)
-    mae_vanilla = mean_absolute_error(y_test, y_pred_vanilla)
-    
-    # With ProtoIR
-    model.fit(X_aug, y_aug)
-    y_pred_aug = model.predict(X_test)
-    mae_aug = mean_absolute_error(y_test, y_pred_aug)
-    
-    print(f"\nVanilla MAE: {mae_vanilla:.4f}")
-    print(f"ProtoIR MAE: {mae_aug:.4f}")
-    print(f"Improvement: {(mae_vanilla - mae_aug) / mae_vanilla * 100:.2f}%")
+    args = parser.parse_args()
+    run_smoke_demo(args.config)
