@@ -23,7 +23,7 @@ warnings.filterwarnings('ignore')
 # RELEVANCE COMPUTATION
 # ============================================
 
-def compute_relevance(y, method='inverse_density', epsilon=1e-6):
+def compute_relevance(y, method='inverse_density', epsilon=1e-6, bw_method='silverman'):
     """
     Compute relevance weights for each sample (higher for rare targets).
     
@@ -35,6 +35,9 @@ def compute_relevance(y, method='inverse_density', epsilon=1e-6):
         'inverse_density' (recommended) or 'zscore'
     epsilon : float
         Small constant to avoid division by zero
+    bw_method : str or float
+        Bandwidth rule for gaussian_kde (default: 'silverman', matching the
+        automatic normal-reference bandwidth rule)
         
     Returns:
     --------
@@ -48,7 +51,7 @@ def compute_relevance(y, method='inverse_density', epsilon=1e-6):
     else:  # inverse_density
         from scipy.stats import gaussian_kde
         try:
-            kde = gaussian_kde(y, bw_method='scott')
+            kde = gaussian_kde(y, bw_method=bw_method)
             density = kde(y)
             relevance = 1.0 / (density + epsilon)
         except:
@@ -62,6 +65,24 @@ def compute_relevance(y, method='inverse_density', epsilon=1e-6):
     return relevance
 
 
+# Eight-benchmark tables use the Hopkins cut of 0.6 (shipped default).
+# The calibrated operational cut of 0.73 (Algorithm 1) remains selectable
+# via hopkins_cut_value("calibrated") or hopkins_cut_value("method").
+HOPKINS_CUT_TABLES = 0.6
+HOPKINS_CUT_HISTORICAL = 0.6
+HOPKINS_CUT_CALIBRATED = 0.73
+HOPKINS_CUT_METHOD = 0.73
+
+
+def hopkins_cut_value(cut="tables"):
+    """Return the named Hopkins cut. Default is the table cut 0.6."""
+    if cut in (None, "tables", "default", "historical", 0.6, "0.6"):
+        return HOPKINS_CUT_TABLES
+    if cut in ("calibrated", "method", 0.73, "0.73"):
+        return HOPKINS_CUT_CALIBRATED
+    return float(cut)
+
+
 # ============================================
 # HOPKINS STATISTIC (TOPOLOGICAL GUARDRAIL)
 # ============================================
@@ -71,7 +92,9 @@ def compute_hopkins_statistic(X, n_samples=None, random_state=42):
     Compute Hopkins statistic to assess cluster tendency.
     
     Values near 0.5 indicate random data (no cluster structure).
-    Values > 0.6 indicate meaningful cluster structure.
+    The shipped default table cut is 0.6.
+    The calibrated operational cut of 0.73 remains available through
+    hopkins_cut_value("calibrated").
     
     Parameters:
     -----------
@@ -144,26 +167,83 @@ def compute_mahalanobis_matrix(X, regularization=1e-6):
     
     return cov_inv
 
-def compute_joint_distance(X1, y1, X2, y2, cov_inv, lambda_target=1.0):
+def gower_feature_distance(X1, X2, categorical_mask, ranges=None):
+    """Gower-style feature distance.
+
+    Numeric columns contribute range-normalized absolute differences.
+    Declared categorical or ordinal codes contribute a mismatch indicator.
+    """
+    X1 = np.asarray(X1, dtype=float)
+    X2 = np.asarray(X2, dtype=float)
+    categorical_mask = np.asarray(categorical_mask, dtype=bool)
+    if ranges is None:
+        stacked = np.vstack([X1, X2])
+        ranges = stacked.max(axis=0) - stacked.min(axis=0)
+    ranges = np.asarray(ranges, dtype=float)
+    n1, d = X1.shape
+    n2 = X2.shape[0]
+    dist = np.zeros((n1, n2), dtype=float)
+    weight = np.zeros((n1, n2), dtype=float)
+    for j in range(d):
+        if categorical_mask[j]:
+            mismatch = (X1[:, j][:, None] != X2[:, j][None, :]).astype(float)
+            dist += mismatch
+            weight += 1.0
+        else:
+            span = ranges[j]
+            if span <= 0:
+                continue
+            dist += np.abs(X1[:, j][:, None] - X2[:, j][None, :]) / span
+            weight += 1.0
+    weight = np.maximum(weight, 1.0)
+    return dist / weight
+
+
+def compute_joint_distance(
+    X1,
+    y1,
+    X2,
+    y2,
+    cov_inv,
+    lambda_target=1.0,
+    feature_metric="numeric",
+    categorical_mask=None,
+    feature_ranges=None,
+):
     """Compute joint distance in feature-target space."""
-    diag = np.diag(cov_inv)
-    X1_scaled = X1 * np.sqrt(np.abs(diag))
-    X2_scaled = X2 * np.sqrt(np.abs(diag))
-    
-    feature_dist = cdist(X1_scaled, X2_scaled, metric='euclidean')
-    
+    if feature_metric == "gower":
+        if categorical_mask is None:
+            categorical_mask = np.zeros(X1.shape[1], dtype=bool)
+        feature_dist = gower_feature_distance(
+            X1, X2, categorical_mask, ranges=feature_ranges
+        )
+    else:
+        diag = np.diag(cov_inv)
+        X1_scaled = X1 * np.sqrt(np.abs(diag))
+        X2_scaled = X2 * np.sqrt(np.abs(diag))
+        feature_dist = cdist(X1_scaled, X2_scaled, metric="euclidean")
+
     y1_reshaped = np.array(y1).reshape(-1, 1)
     y2_reshaped = np.array(y2).reshape(-1, 1)
-    target_dist = cdist(y1_reshaped, y2_reshaped, metric='euclidean')
-    
+    target_dist = cdist(y1_reshaped, y2_reshaped, metric="euclidean")
+
     target_scale = np.std(np.concatenate([y1, y2])) + 1e-10
     target_dist = target_dist / target_scale
-    
+
     combined = feature_dist + lambda_target * target_dist
-    
+
     return combined
 
-def relevance_weighted_kmedoids(X, y, relevance, K, max_iter=100, random_state=42):
+def relevance_weighted_kmedoids(
+    X,
+    y,
+    relevance,
+    K,
+    max_iter=100,
+    random_state=42,
+    feature_metric="numeric",
+    categorical_mask=None,
+):
     """
     Relevance-weighted k-medoids clustering in joint feature-target space.
     
@@ -190,6 +270,7 @@ def relevance_weighted_kmedoids(X, y, relevance, K, max_iter=100, random_state=4
     
     n = len(y)
     cov_inv = compute_mahalanobis_matrix(X)
+    feature_ranges = X.max(axis=0) - X.min(axis=0)
     
     # Initialize medoids using weighted sampling
     probs = relevance / relevance.sum()
@@ -199,7 +280,16 @@ def relevance_weighted_kmedoids(X, y, relevance, K, max_iter=100, random_state=4
         X_medoids = X[medoid_indices]
         y_medoids = y[medoid_indices]
         
-        distances = compute_joint_distance(X, y, X_medoids, y_medoids, cov_inv)
+        distances = compute_joint_distance(
+            X,
+            y,
+            X_medoids,
+            y_medoids,
+            cov_inv,
+            feature_metric=feature_metric,
+            categorical_mask=categorical_mask,
+            feature_ranges=feature_ranges,
+        )
         assignments = np.argmin(distances, axis=1)
         
         new_medoid_indices = medoid_indices.copy()
@@ -216,7 +306,14 @@ def relevance_weighted_kmedoids(X, y, relevance, K, max_iter=100, random_state=4
             cluster_relevance = relevance[cluster_indices]
             
             within_distances = compute_joint_distance(
-                cluster_X, cluster_y, cluster_X, cluster_y, cov_inv
+                cluster_X,
+                cluster_y,
+                cluster_X,
+                cluster_y,
+                cov_inv,
+                feature_metric=feature_metric,
+                categorical_mask=categorical_mask,
+                feature_ranges=feature_ranges,
             )
             
             weighted_sums = (within_distances * cluster_relevance).sum(axis=1)
@@ -231,7 +328,16 @@ def relevance_weighted_kmedoids(X, y, relevance, K, max_iter=100, random_state=4
     # Final assignments
     X_medoids = X[medoid_indices]
     y_medoids = y[medoid_indices]
-    distances = compute_joint_distance(X, y, X_medoids, y_medoids, cov_inv)
+    distances = compute_joint_distance(
+        X,
+        y,
+        X_medoids,
+        y_medoids,
+        cov_inv,
+        feature_metric=feature_metric,
+        categorical_mask=categorical_mask,
+        feature_ranges=feature_ranges,
+    )
     assignments = np.argmin(distances, axis=1)
     
     # Build prototype list
@@ -258,7 +364,7 @@ def compute_local_pca(X, n_components=None):
     n, d = X.shape
     
     if n_components is None:
-        n_components = min(n - 1, d, 10)
+        n_components = min(d - 1, 5)
     
     n_components = max(1, min(n_components, n - 1, d))
     
@@ -268,12 +374,15 @@ def compute_local_pca(X, n_components=None):
     return pca
 
 def project_onto_manifold(x, prototype_x, pca):
-    """Project a point onto the local manifold around a prototype."""
-    x_centered = x - prototype_x
-    coords = pca.transform(x_centered.reshape(1, -1))
-    x_reconstructed = pca.inverse_transform(coords)
-    x_projected = x_reconstructed.flatten() + prototype_x
-    
+    """Project a point onto the local cluster subspace (Eq. manifold_proj).
+
+    Computes x_bar + V V^T (x - x_bar), where x_bar = pca.mean_ is the cluster
+    centroid and V spans the top d_proj local principal components. The
+    ``prototype_x`` parameter is retained for call-signature compatibility.
+    """
+    del prototype_x
+    coords = pca.transform(np.asarray(x, dtype=float).reshape(1, -1))
+    x_projected = pca.inverse_transform(coords).ravel()
     return x_projected
 
 def prototype_guided_interpolation(prototype, X, y, relevance, n_synthetic,
@@ -313,13 +422,16 @@ def prototype_guided_interpolation(prototype, X, y, relevance, n_synthetic,
     
     X_cluster = X[cluster_indices]
     y_cluster = y[cluster_indices]
-    
-    # Compute local PCA and linearity score
+
+    # Manuscript: d_proj = min(d-1, 5). Skip projection when the cluster
+    # is smaller than 2 * d_proj. The score is the variance in those components.
+    d = X.shape[1]
+    d_proj = min(d - 1, 5)
     pca = None
     linearity_score = 0.0
-    if len(cluster_indices) >= 3:
-        pca = compute_local_pca(X_cluster)
-        linearity_score = sum(pca.explained_variance_ratio_)
+    if d_proj >= 1 and len(cluster_indices) >= 2 * d_proj:
+        pca = compute_local_pca(X_cluster, n_components=d_proj)
+        linearity_score = float(np.sum(pca.explained_variance_ratio_))
     
     # Compute neighbor weights
     distances = np.linalg.norm(X_cluster - medoid_X, axis=1) + 1e-10
@@ -378,7 +490,8 @@ class ProtoIR:
     theta : float, default=0.8
         Linearity threshold for adaptive manifold projection.
     hopkins_threshold : float, default=0.6
-        Minimum Hopkins statistic for applying ProtoIR.
+        Minimum Hopkins statistic for applying ProtoIR (default 0.6;
+        pass 0.73 for the calibrated operational threshold).
         If below threshold, falls back to simple augmentation.
     random_state : int, default=42
         Random seed for reproducibility.
@@ -399,7 +512,8 @@ class ProtoIR:
     
     def __init__(self, n_prototypes=10, relevance_threshold=0.5,
                  synthetic_per_prototype=10, beta=2.0, gamma=1.0, theta=0.8,
-                 hopkins_threshold=0.6, random_state=42):
+                 hopkins_threshold=0.6, random_state=42,
+                 feature_metric="numeric", categorical_mask=None):
         self.n_prototypes = n_prototypes
         self.relevance_threshold = relevance_threshold
         self.synthetic_per_prototype = synthetic_per_prototype
@@ -408,12 +522,18 @@ class ProtoIR:
         self.theta = theta
         self.hopkins_threshold = hopkins_threshold
         self.random_state = random_state
+        self.feature_metric = feature_metric
+        self.categorical_mask = categorical_mask
         
         self.prototypes_ = None
         self.relevance_ = None
         self.hopkins_statistic_ = None
+        self.branch_ = None
+        self.medoid_indices_ = None
+        self.synthetic_X_ = None
+        self.synthetic_y_ = None
     
-    def fit_transform(self, X, y):
+    def fit_transform(self, X, y, snap_fn=None):
         """
         Fit the prototype model and generate augmented dataset.
         
@@ -435,26 +555,37 @@ class ProtoIR:
         
         n_samples, n_features = X.shape
         
-        # Topological Guardrail: Check Hopkins statistic
+        # Relevance first, then the Hopkins gate, matching Algorithm 1.
+        bw_method = getattr(self, "_bw_method", "silverman")
+        self.relevance_ = compute_relevance(y, method='inverse_density', bw_method=bw_method)
         self.hopkins_statistic_ = compute_hopkins_statistic(X, random_state=self.random_state)
         
         if self.hopkins_statistic_ < self.hopkins_threshold:
             print(f"Warning: Hopkins statistic ({self.hopkins_statistic_:.3f}) below threshold "
                   f"({self.hopkins_threshold}). Using simple augmentation.")
-            # Fall back to simple noise augmentation
-            return self._simple_augmentation(X, y)
+            self.branch_ = "noise"
+            self.prototypes_ = None
+            self.medoid_indices_ = np.array([], dtype=int)
+            X_aug, y_aug = self._simple_augmentation(X, y)
+            return self._finalize_augmentation(X, y, X_aug, y_aug, snap_fn)
         
-        # Compute relevance
-        self.relevance_ = compute_relevance(y, method='inverse_density')
-        
-        # Adjust number of prototypes
-        K = min(self.n_prototypes, n_samples // 5)
-        K = max(3, K)
+        # Manuscript fixes K. Do not shrink it with the sample size.
+        K = self.n_prototypes
+        if n_samples < K:
+            raise ValueError(
+                f"ProtoIR requires n >= K ({K}); this fold has {n_samples} rows."
+            )
         
         # Select prototypes
+        self.branch_ = "prototype"
         self.prototypes_ = relevance_weighted_kmedoids(
             X, y, self.relevance_, K,
-            max_iter=100, random_state=self.random_state
+            max_iter=100, random_state=self.random_state,
+            feature_metric=self.feature_metric,
+            categorical_mask=self.categorical_mask,
+        )
+        self.medoid_indices_ = np.array(
+            [p["medoid_idx"] for p in self.prototypes_], dtype=int
         )
         
         # Identify rare prototypes
@@ -496,28 +627,77 @@ class ProtoIR:
         else:
             X_aug, y_aug = X, y
         
+        return self._finalize_augmentation(X, y, X_aug, y_aug, snap_fn)
+
+    def _finalize_augmentation(self, X, y, X_aug, y_aug, snap_fn=None):
+        n = len(y)
+        if len(X_aug) > n:
+            X_syn = np.asarray(X_aug[n:], dtype=float)
+            y_syn = np.asarray(y_aug[n:], dtype=float)
+            if snap_fn is not None and len(X_syn) > 0:
+                X_syn = np.asarray(snap_fn(X_syn), dtype=float)
+                X_aug = np.vstack([X, X_syn])
+                y_aug = np.concatenate([y, y_syn])
+            self.synthetic_X_ = X_syn
+            self.synthetic_y_ = y_syn
+        else:
+            self.synthetic_X_ = np.zeros((0, X.shape[1]))
+            self.synthetic_y_ = np.zeros((0,))
         return X_aug, y_aug
     
+    def _prototype_row_budget(self, X, y, relevance):
+        """Row count the prototype branch would add, used as the fallback budget."""
+        n_samples = X.shape[0]
+        K = self.n_prototypes
+        if n_samples < K:
+            return 0
+        prototypes = relevance_weighted_kmedoids(
+            X, y, relevance, K,
+            max_iter=100, random_state=self.random_state,
+            feature_metric=self.feature_metric,
+            categorical_mask=self.categorical_mask,
+        )
+        relevance_threshold_value = np.percentile(
+            relevance, (1 - self.relevance_threshold) * 100
+        )
+        total = 0
+        for prototype in prototypes:
+            if prototype['relevance'] <= relevance_threshold_value:
+                continue
+            cluster_size = len(prototype['cluster_indices'])
+            if cluster_size >= 2:
+                total += min(self.synthetic_per_prototype, cluster_size * 2)
+        return total
+
     def _simple_augmentation(self, X, y):
-        """Fallback augmentation when Hopkins threshold not met."""
-        # Simple Gaussian noise augmentation for rare samples
-        relevance = compute_relevance(y, method='inverse_density')
-        threshold = np.percentile(relevance, 50)
-        
-        rare_mask = relevance > threshold
+        """Feature-only Gaussian jitter on the density-quartile rare set.
+
+        Noise fallback: scale 0.05 times the
+        training-fold feature standard deviation, target unchanged, and the
+        same synthetic-row budget as the prototype branch.
+        """
+        relevance = self.relevance_
+        if relevance is None:
+            relevance = compute_relevance(y, method='inverse_density')
+            self.relevance_ = relevance
+        # Lowest quartile of target density. Relevance is inverse density,
+        # so this is the upper quartile of relevance.
+        density_cut = np.percentile(relevance, 75)
+        rare_mask = relevance > density_cut
         X_rare = X[rare_mask]
         y_rare = y[rare_mask]
         
         if len(X_rare) == 0:
             return X, y
         
-        # Add Gaussian noise
-        n_synthetic = min(len(X_rare) * 2, 100)
+        n_synthetic = self._prototype_row_budget(X, y, relevance)
+        if n_synthetic <= 0:
+            return X, y
         indices = np.random.choice(len(X_rare), size=n_synthetic, replace=True)
         
-        noise_scale = 0.1 * X_rare.std(axis=0)
+        noise_scale = 0.05 * X.std(axis=0)
         X_synthetic = X_rare[indices] + np.random.randn(n_synthetic, X.shape[1]) * noise_scale
-        y_synthetic = y_rare[indices] + np.random.randn(n_synthetic) * y_rare.std() * 0.1
+        y_synthetic = y_rare[indices].copy()
         
         X_aug = np.vstack([X, X_synthetic])
         y_aug = np.concatenate([y, y_synthetic])

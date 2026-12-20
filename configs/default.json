@@ -6,8 +6,14 @@
   "gamma": 1.0,
   "theta": 0.8,
   "hopkins_threshold": 0.6,
+  "hopkins_threshold_calibrated": 0.73,
+  "hopkins_cut": "tables",
   "random_state": 42,
   "relevance_method": "inverse_density",
-  "kde_bandwidth": "scott",
-  "hopkins_fallback": "gaussian_noise"
+  "kde_bandwidth": "silverman",
+  "hopkins_fallback": "gaussian_noise",
+  "inner_val_fraction": 0.1,
+  "bodyfat_path": "anthropometric",
+  "tie_rule": "tie_aware",
+  "report_inverse_minmax": true
 }

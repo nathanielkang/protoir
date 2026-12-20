@@ -1,0 +1,18 @@
+{
+  "n_prototypes": 10,
+  "relevance_threshold": 0.5,
+  "synthetic_per_prototype": 10,
+  "beta": 2.0,
+  "gamma": 1.0,
+  "theta": 0.8,
+  "hopkins_threshold": 0.6,
+  "hopkins_threshold_historical": 0.6,
+  "hopkins_cut": "historical",
+  "random_state": 42,
+  "relevance_method": "inverse_density",
+  "kde_bandwidth": "scott",
+  "hopkins_fallback": "gaussian_noise",
+  "inner_val_fraction": 0.1,
+  "bodyfat_path": "printed",
+  "report_inverse_minmax": true
+}

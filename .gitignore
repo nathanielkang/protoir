@@ -6,11 +6,20 @@ __pycache__/
 .mypy_cache/
 .ipynb_checkpoints/
 
-# results and artifacts
+# run outputs
 results/
 *.log
 metrics.json
 run_summary.json
+
+# local diagnostic scripts
+scripts/_*
+scripts/r3_*
+scripts/check_r3_*
+scripts/prepare_ames_yacht.py
+scripts/make_fig_pca.py
+scripts/make_fig_distributions.py
+scripts/make_fig_hopkins_chord.py
 
 # secrets
 .env
@@ -22,11 +31,9 @@ Thumbs.db
 .vscode/
 .idea/
 
-# precomputed metrics (do not publish)
 **/metrics/
 **/checkpoints/
 
-# manuscripts / submission packs (code-only mirror)
 *.tex
 *.bib
 *.pdf
