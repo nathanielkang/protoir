@@ -108,10 +108,10 @@ python scripts/run_baseline_protocol.py --hopkins-cut tables --out-dir results/p
 python scripts/write_california_medoid_provenance.py --verify-only
 python scripts/write_california_medoid_provenance.py
 python scripts/make_fig_open15.py
-python scripts/write_pure_smoter_box_exit.py --datasets California --reps 1
+python scripts/write_pure_smoter_box_exit.py
 ```
 
-Pure SMOTER (`baselines.pure_convex_smoter`, aliased by `baselines.smoter`) interpolates rare rows with one convex weight, so synthetic features stay inside the training box. SMOGN uses the same interpolation when the neighbour is close and otherwise adds Gaussian jitter at 0.05 times the rare-set standard deviation.
+The California box-exit diagnostic draws 100 synthetic rows on each of the five folds of repetition 0. Inner-training features are standardized for generation and restored to original units before the coordinate min-max box test. Pure SMOTER (`baselines.pure_convex_smoter`, aliased by `baselines.smoter`) interpolates rare rows with one convex weight, so synthetic features stay inside the training box. SMOGN uses the same interpolation when the neighbour is close and otherwise adds Gaussian jitter at 0.05 times the rare-set standard deviation. A separate named diagnostic applies unclipped Gaussian jitter at 0.13 times the standardized inner-training feature standard deviation after convex interpolation.
 
 ## Schema and snapping
 
@@ -137,7 +137,7 @@ Pure SMOTER (`baselines.pure_convex_smoter`, aliased by `baselines.smoter`) inte
 - `scripts/run_mixed_type_diagnostic.py` - Gower-style mixed-type k-medoids diagnostic
 - `scripts/write_dataset_checksums.py` - SHA-256 checksums for the benchmark files
 - `scripts/write_california_medoid_provenance.py` - California K=10 medoid rows joined to the source table
-- `scripts/write_pure_smoter_box_exit.py` - Pure SMOTER and SMOGN feature-box exit on inner-training ranges
+- `scripts/write_pure_smoter_box_exit.py` - California box-exit diagnostic with 100 synthetic rows per fold
 - `scripts/make_fig_open15.py` - California medoid-location plate from the tracked K=10 table
 - `scripts/write_paired_regional_intervals.py` - paired regional MAE and within-file resampling intervals
 - `scripts/run_hopkins_threshold.py` - Hopkins-threshold diagnostic under the inner-split protocol (BodyFat `d=13` default)
